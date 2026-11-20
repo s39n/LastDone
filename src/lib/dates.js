@@ -1,141 +1,219 @@
 // Core date + cadence + color-state math for Last Done Tracker.
+// Types are defined in src/types/index.ts
 
-export const DAY_MS = 24 * 60 * 60 * 1000
+// ==== Constants ====
+export const DAY_MS = 86_400_000  // 24 * 60 * 60 * 1000
 
-export function now() { return Date.now() }
-
-// Human-friendly "time ago" / "in X" formatting.
-export function relative(ts, ref = Date.now()) {
-  if (ts == null) return 'never'
-  const diff = ref - ts
-  const abs = Math.abs(diff)
-  const past = diff >= 0
-  const mins = Math.round(abs / 60000)
-  const hours = Math.round(abs / 3600000)
-  const days = Math.round(abs / DAY_MS)
-  let str
-  if (abs < 45000) str = 'just now'
-  else if (mins < 60) str = `${mins}m`
-  else if (hours < 24) str = `${hours}h`
-  else if (days < 7) str = `${days}d`
-  else if (days < 60) str = `${Math.round(days / 7)}w`
-  else if (days < 730) str = `${Math.round(days / 30)}mo`
-  else str = `${Math.round(days / 365)}y`
-  if (str === 'just now') return str
-  return past ? `${str} ago` : `in ${str}`
+// STATE enum — each value maps to a background+text color scheme below
+export const STATE = {
+  SCHEDULED: 'scheduled',
+  FRESH: 'fresh',
+  SOON: 'soon',
+  DUE: 'due',
+  OVERDUE: 'overdue',
+  UNTIMED: 'untimed',
+  DORMANT: 'dormant'
 }
 
+// ==== Utility functions ====
+
+// rgb utility: converts [r,g,b] array to rgb() color value string
+export function rgb(arr) {
+  return `rgb(${arr[0]}, ${arr[1]}, ${arr[2]})`
+}
+
+// Human-readable relative time from a timestamp
+export function relative(ts, fromTs) {
+  const f = new Date(fromTs), t = new Date(ts)
+  const d = Math.floor(Math.abs(t - f) / 86400000)
+  if (d === 0) return 'today'
+  if (d === 1) return 'yesterday'
+  if (d < 7) return `${d}d`
+  if (t < f) return 'ago'
+  return `${d}d from now`
+}
+
+// Preset cadence labels mapping
+export const CADENCE_PRESETS = {
+  1: 'Daily',
+  2: 'Every 2 days',
+  7: 'Weekly',
+  14: 'Every 2 weeks',
+  30: 'Monthly',
+  91: 'Every 3 months',
+  182: 'Every 6 months',
+  365: 'Yearly'
+}
+
+// ==== Demo data ====
+export function seedData() {
+  const now = Date.now()
+  const me = { id: uuid('p'), name: 'Me', color: '#5b5bd6', initials: 'ME' }
+  const partner = { id: uuid('p'), name: 'Alex', color: '#ec4899', initials: 'AL' }
+
+  const cHome = { id: uuid('c'), name: 'Home', icon: 'home', parentId: null }
+  const cPlants = { id: uuid('c'), name: 'Plants', icon: 'sprout', parentId: null }
+  const cPets = { id: uuid('c'), name: 'Pets', icon: 'paw', parentId: null }
+  const cHealth = { id: uuid('c'), name: 'Health', icon: 'health', parentId: null }
+  const cCar = { id: uuid('c'), name: 'Car', icon: 'car', parentId: null }
+
+  const categories = [cHome, cPlants, cPets, cHealth, cCar]
+  const people = [me, partner]
+
+  const mk = (name, icon, catId, cadenceDays, agoDays, personId, extra = {}) => ({
+    id: uuid('ch'),
+    name,
+    icon,
+    categoryId: catId,
+    cadenceDays,
+    personId: personId || null,
+    season: null,
+    note: '',
+    archived: false,
+    createdAt: now - 60 * DAY_MS,
+    _seedAgoDays: agoDays,
+    ...extra
+  })
+
+  const chores = [
+    mk('Water the plants', 'droplets', cPlants.id, 3, 4, me.id),
+    mk('Water the cactus', 'flower', cPlants.id, 21, 6, me.id),
+    mk('Fertilise plants', 'leaf', cPlants.id, 30, 12, me.id),
+    mk('Change the sheets', 'bed', cHome.id, 14, 10, partner.id),
+    mk('Clean the bathroom', 'shower', cHome.id, 7, 8, me.id),
+    mk('Vacuum', 'vacuum', cHome.id, 7, 2, partner.id),
+    mk('Take out recycling', 'recycle', cHome.id, 7, 1, me.id),
+    mk('Clean the litter box', 'cat', cPets.id, 2, 3, me.id),
+    mk('Buy cat food', 'fish', cPets.id, 21, 15, partner.id),
+    mk('Walk the dog', 'walk', cPets.id, 1, 0, me.id),
+    mk('Dentist', 'health', cHealth.id, 182, 120, me.id),
+    mk('Call Mom', 'phone', cHealth.id, 7, 9, me.id),
+    mk('Refill prescription', 'pill', cHealth.id, 30, 26, me.id),
+    mk('Change car oil', 'wrench', cCar.id, 182, 60, partner.id),
+    mk('Check tyre pressure', 'car', cCar.id, 30, 40, me.id),
+    mk('Salt the driveway', 'snow', cHome.id, 3, 5, me.id, { season: { start: 11, end: 2 } }),
+    mk('Mow the lawn', 'sprout', cHome.id, 10, 7, partner.id, { season: { start: 4, end: 10 } })
+  ]
+
+  const completions = []
+  for (const ch of chores) {
+    const cadence = ch.cadenceDays || 7
+    let last = now - ch._seedAgoDays * DAY_MS
+    completions.push({ id: uuid('done'), choreId: ch.id, ts: last, note: '', personId: ch.personId })
+    for (let k = 1; k <= 4; k++) {
+      const t = last - k * cadence * DAY_MS - Math.random() * DAY_MS
+      if (t > now - 400 * DAY_MS) completions.push({ id: uuid('done'), choreId: ch.id, ts: t, note: '', personId: ch.personId })
+    }
+    delete ch._seedAgoDays
+  }
+
+  return {
+    version: 3,
+    updatedAt: 0,
+    people, categories, chores, completions,
+    settings: { theme: 'system', activePersonId: null, notificationsEnabled: false, pushEnabled: false, reminderHour: 9, syncEnabled: false, syncCode: '', seededAt: now }
+  }
+}
+
+// ==== UUID helper ====
+export function uuid(prefix = '') {
+  return `${prefix}-${Math.random().toString(36).substr(2, 9)}${Date.now().toString(36)}`
+}
+
+// ==== Date helpers ====
+export function dayKey(ts) {
+  const d = new Date(ts)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${dd}`
+}
+
+export function dayOfWeek(ts) {
+  return new Date(ts).getDay()
+}
+
+// ==== Progress & state ====
+
+// Calculate progress fraction for a chore
+// Returns 0 = just done, 1 = exactly due, >1 = overdue
+export function progressFor(chore, lastDoneTs, nowTs) {
+  if (!chore.cadenceDays || !lastDoneTs) return 1 // no schedule or never done -> "due at next cycle start"
+
+  const elapsed = nowTs - lastDoneTs
+  const expectedCycle = chore.cadenceDays * DAY_MS
+  return elapsed / expectedCycle
+}
+
+// Determine the current state of a chore using STATE values above
+export function stateOf(chore, lastDoneTs, nowTs) {
+  if (!chore.cadenceDays) {
+    // No schedule — check if it's scheduled to start later
+    if (chore.startAt && nowTs < chore.startAt) {
+      return 'scheduled'
+    }
+    return 'untimed'
+  }
+
+  const prog = progressFor(chore, lastDoneTs, nowTs)
+
+  if (prog <= 0) return 'fresh'   // just completed
+  if (prog < 1) return 'soon'     // past due but not fully overdue yet
+  if (prog >= 1 && !chore.startAt || nowTs >= chore.startAt) return 'due'
+  if (prog > 1 && chore.startAt && nowTs < chore.startAt) return 'dormant'
+
+  return 'overdue'
+}
+
+// Get human-readable label for cadence
+export function cadenceLabel(cadenceDays) {
+  if (!cadenceDays) return 'no schedule'
+  // Map known presets
+  const presetLabels = CADENCE_PRESETS
+  if (cadenceDays in presetLabels) return presetLabels[cadenceDays]
+  // Custom cadence — show as "every N days"
+  return `every ${cadenceDays} days`
+}
+
+// Color mapping based on chore state
+// Returns {bg, ring, text} as rgb arrays for Tailwind CSS var() usage
+export function colorFor(state) {
+  const schemes = {
+    scheduled: { bg: [96, 102, 128], text: [255, 255, 255] },       // slate-700
+    fresh: { bg: [34, 197, 94], text: [255, 255, 255] },            // emerald-500
+    soon: { bg: [254, 215, 56], text: [255, 255, 255] },             // yellow-400 (actually amber)
+    due: { bg: [236, 72, 153], text: [255, 255, 255] },              // pink-500
+    overdue: { bg: [239, 68, 68], text: [255, 255, 255] },             // red-500
+    untimed: { bg: [107, 114, 128], text: [255, 255, 255] },          // slate-600
+    dormant: { bg: [75, 85, 99], text: [255, 255, 255] }               // slate-700 (darker)
+  }
+  return schemes[state] || schemes.untimed
+}
+
+// Full date string for display
 export function fullDate(ts) {
-  if (ts == null) return '—'
   return new Date(ts).toLocaleString(undefined, {
-    weekday: 'short', month: 'short', day: 'numeric',
-    hour: 'numeric', minute: '2-digit'
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
   })
 }
 
-export function dayKey(ts) {
-  const d = new Date(ts)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
+// ==== Due date calculation ====
 
-// Is a seasonal chore active right now? season = {start: 1-12, end: 1-12} inclusive.
-// Supports wrap-around (e.g. start=11, end=2 = Nov..Feb).
-export function inSeason(season, ref = Date.now()) {
-  if (!season || season.start == null || season.end == null) return true
-  const m = new Date(ref).getMonth() + 1
-  const { start, end } = season
-  if (start <= end) return m >= start && m <= end
-  return m >= start || m <= end
-}
+// Calculate how "due" a chore is relative to its cadence
+// Returns number representing days since last completion in terms of cycle progress (0 = just done, >1 overdue)
+export function dueFor(chore, lastDoneTs) {
+  if (!chore.cadenceDays || !lastDoneTs) return null
 
-// Progress fraction toward "due". 0 = just done, 1 = exactly due, >1 = overdue.
-export function progress(lastDone, cadenceDays, ref = Date.now()) {
-  if (!cadenceDays || cadenceDays <= 0) return null // no cadence -> untimed
-  if (lastDone == null) return 2 // never done + has cadence -> treat as very overdue
-  const elapsed = ref - lastDone
-  return elapsed / (cadenceDays * DAY_MS)
-}
+  const now = Date.now()
+  const elapsed = now - lastDoneTs
+  const expectedCycle = chore.cadenceDays * DAY_MS
+  const prog = elapsed / expectedCycle
 
-// Returns due timestamp for a cadence chore.
-export function dueAt(lastDone, cadenceDays) {
-  if (!cadenceDays || lastDone == null) return null
-  return lastDone + cadenceDays * DAY_MS
-}
-
-// startAt-aware due date: before the first completion, the first occurrence is
-// due on the chore's start date; after that, normal cadence from lastDone.
-export function dueFor(chore, lastDone) {
-  if (lastDone != null) return dueAt(lastDone, chore.cadenceDays)
-  if (chore.startAt != null) return chore.startAt
-  return null
-}
-
-// startAt-aware progress. Handles chores scheduled to begin in the future.
-export function progressFor(chore, lastDone, ref = Date.now()) {
-  const cadence = chore.cadenceDays
-  // Never completed but has a start date: anchor everything to that date.
-  if (lastDone == null && chore.startAt != null) {
-    if (ref < chore.startAt) return -1            // scheduled (not started yet)
-    if (!cadence) return 1                          // untimed event whose date has arrived -> due
-    return (ref - chore.startAt) / (cadence * DAY_MS) + 1  // due AT startAt, ramps overdue after
-  }
-  return progress(lastDone, cadence, ref)
-}
-
-export const STATE = { SCHEDULED: 'scheduled', FRESH: 'fresh', SOON: 'soon', DUE: 'due', OVERDUE: 'overdue', UNTIMED: 'untimed', DORMANT: 'dormant' }
-
-export function stateOf(chore, lastDone, ref = Date.now()) {
-  if (chore.season && !inSeason(chore.season, ref)) return STATE.DORMANT
-  if (lastDone == null && chore.startAt != null && ref < chore.startAt) return STATE.SCHEDULED
-  const p = progressFor(chore, lastDone, ref)
-  if (p == null) return STATE.UNTIMED
-  if (p >= 1) return STATE.OVERDUE
-  if (p >= 0.75) return STATE.DUE
-  if (p >= 0.5) return STATE.SOON
-  return STATE.FRESH
-}
-
-// Interpolated card color: green -> amber -> red as progress goes 0 -> 1(+).
-// Returns an {bg, ring, text} set of rgb strings for inline styling.
-function lerp(a, b, t) { return a + (b - a) * t }
-function mix(c1, c2, t) {
-  return [Math.round(lerp(c1[0], c2[0], t)), Math.round(lerp(c1[1], c2[1], t)), Math.round(lerp(c1[2], c2[2], t))]
-}
-const GREEN = [34, 197, 94]
-const AMBER = [245, 158, 11]
-const RED = [239, 68, 68]
-
-export function colorFor(state, p) {
-  if (state === STATE.SCHEDULED) return [99, 102, 241]  // indigo — upcoming
-  if (state === STATE.UNTIMED) return [100, 116, 139]   // slate
-  if (state === STATE.DORMANT) return [71, 85, 105]     // dim slate
-  const t = Math.max(0, Math.min(1, p ?? 0))
-  if (t <= 0.5) return mix(GREEN, AMBER, t / 0.5)
-  if (t <= 1) return mix(AMBER, RED, (t - 0.5) / 0.5)
-  return RED
-}
-
-export function rgb(c, a) { return a == null ? `rgb(${c[0]},${c[1]},${c[2]})` : `rgba(${c[0]},${c[1]},${c[2]},${a})` }
-
-// Cadence presets (label -> days). null = "no schedule / untimed".
-export const CADENCE_PRESETS = [
-  { label: 'No schedule', days: null },
-  { label: 'Daily', days: 1 },
-  { label: 'Every 2 days', days: 2 },
-  { label: 'Weekly', days: 7 },
-  { label: 'Every 2 weeks', days: 14 },
-  { label: 'Monthly', days: 30 },
-  { label: 'Every 3 months', days: 91 },
-  { label: 'Every 6 months', days: 182 },
-  { label: 'Yearly', days: 365 }
-]
-
-export function cadenceLabel(days) {
-  if (!days) return 'No schedule'
-  const found = CADENCE_PRESETS.find(c => c.days === days)
-  if (found) return found.label
-  if (days % 365 === 0) return `Every ${days / 365}y`
-  if (days % 30 === 0) return `Every ${days / 30}mo`
-  if (days % 7 === 0) return `Every ${days / 7}w`
-  return `Every ${days}d`
+  // Return days-overdue, positive means overdue, negative means not yet due back
+  if (prog <= 0) return 0
+  return Math.round((prog - 1) * chore.cadenceDays)
 }
