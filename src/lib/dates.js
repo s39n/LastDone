@@ -33,17 +33,18 @@ export function relative(ts, fromTs) {
   return `${d}d from now`
 }
 
-// Preset cadence labels mapping
-export const CADENCE_PRESETS = {
-  1: 'Daily',
-  2: 'Every 2 days',
-  7: 'Weekly',
-  14: 'Every 2 weeks',
-  30: 'Monthly',
-  91: 'Every 3 months',
-  182: 'Every 6 months',
-  365: 'Yearly'
-}
+// Preset cadence options (array: UI maps over it; label lookup via cadenceLabel)
+export const CADENCE_PRESETS = [
+  { label: 'No schedule', days: null },
+  { label: 'Daily', days: 1 },
+  { label: 'Every 2 days', days: 2 },
+  { label: 'Weekly', days: 7 },
+  { label: 'Every 2 weeks', days: 14 },
+  { label: 'Monthly', days: 30 },
+  { label: 'Every 3 months', days: 91 },
+  { label: 'Every 6 months', days: 182 },
+  { label: 'Yearly', days: 365 }
+]
 
 // ==== Demo data ====
 export function seedData() {
@@ -168,11 +169,12 @@ export function stateOf(chore, lastDoneTs, nowTs) {
 // Get human-readable label for cadence
 export function cadenceLabel(cadenceDays) {
   if (!cadenceDays) return 'no schedule'
-  // Map known presets
-  const presetLabels = CADENCE_PRESETS
-  if (cadenceDays in presetLabels) return presetLabels[cadenceDays]
-  // Custom cadence — show as "every N days"
-  return `every ${cadenceDays} days`
+  const found = CADENCE_PRESETS.find(c => c.days === cadenceDays)
+  if (found) return found.label
+  if (cadenceDays % 365 === 0) return `Every ${cadenceDays / 365}y`
+  if (cadenceDays % 30 === 0) return `Every ${cadenceDays / 30}mo`
+  if (cadenceDays % 7 === 0) return `Every ${cadenceDays / 7}w`
+  return `Every ${cadenceDays}d`
 }
 
 // Color mapping based on chore state
