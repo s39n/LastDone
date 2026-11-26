@@ -136,6 +136,15 @@ export function dayOfWeek(ts) {
 
 // ==== Progress & state ====
 
+// Is the chore in season right now? Season months are 1-12 and may wrap past
+// New Year (e.g. { start: 11, end: 2 } = Nov through Feb). No season = always.
+export function inSeason(chore, nowTs) {
+  const s = chore.season
+  if (!s || !s.start || !s.end) return true
+  const m = new Date(nowTs).getMonth() + 1
+  return s.start <= s.end ? (m >= s.start && m <= s.end) : (m >= s.start || m <= s.end)
+}
+
 // Calculate progress fraction for a chore
 // Returns 0 = just done, 1 = exactly due, >1 = overdue
 export function progressFor(chore, lastDoneTs, nowTs) {
@@ -148,22 +157,17 @@ export function progressFor(chore, lastDoneTs, nowTs) {
 
 // Determine the current state of a chore using STATE values above
 export function stateOf(chore, lastDoneTs, nowTs) {
-  if (!chore.cadenceDays) {
-    // No schedule — check if it's scheduled to start later
-    if (chore.startAt && nowTs < chore.startAt) {
-      return 'scheduled'
-    }
-    return 'untimed'
-  }
+  if (!inSeason(chore, nowTs)) return STATE.DORMANT
+  if (chore.startAt && nowTs < chore.startAt) return STATE.SCHEDULED
+  if (!chore.cadenceDays) return STATE.UNTIMED
+  if (!lastDoneTs) return STATE.DUE // scheduled but never done
 
   const prog = progressFor(chore, lastDoneTs, nowTs)
-
-  if (prog <= 0) return 'fresh'   // just completed
-  if (prog < 1) return 'soon'     // past due but not fully overdue yet
-  if (prog >= 1 && !chore.startAt || nowTs >= chore.startAt) return 'due'
-  if (prog > 1 && chore.startAt && nowTs < chore.startAt) return 'dormant'
-
-  return 'overdue'
+  if (prog < 0.75) return STATE.FRESH
+  if (prog < 1) return STATE.SOON
+  // "due" for the first day after the due moment, "overdue" after that
+  if (nowTs - (lastDoneTs + chore.cadenceDays * DAY_MS) < DAY_MS) return STATE.DUE
+  return STATE.OVERDUE
 }
 
 // Get human-readable label for cadence
@@ -205,17 +209,10 @@ export function fullDate(ts) {
 
 // ==== Due date calculation ====
 
-// Calculate how "due" a chore is relative to its cadence
-// Returns number representing days since last completion in terms of cycle progress (0 = just done, >1 overdue)
+// Timestamp the chore is next due, or null when it has no schedule or has
+// never been done. A chore with a future start date is due at its start.
 export function dueFor(chore, lastDoneTs) {
+  if (chore.startAt && (!lastDoneTs || lastDoneTs < chore.startAt) && Date.now() < chore.startAt) return chore.startAt
   if (!chore.cadenceDays || !lastDoneTs) return null
-
-  const now = Date.now()
-  const elapsed = now - lastDoneTs
-  const expectedCycle = chore.cadenceDays * DAY_MS
-  const prog = elapsed / expectedCycle
-
-  // Return days-overdue, positive means overdue, negative means not yet due back
-  if (prog <= 0) return 0
-  return Math.round((prog - 1) * chore.cadenceDays)
+  return lastDoneTs + chore.cadenceDays * DAY_MS
 }

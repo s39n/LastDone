@@ -7,7 +7,7 @@ import ChoreDetail from './components/ChoreDetail.jsx'
 import AddEditChore from './components/AddEditChore.jsx'
 import Stats from './components/Stats.jsx'
 import Settings from './components/Settings.jsx'
-import { STATE, stateOf, progressFor, dueFor } from './lib/dates.js'
+import { STATE, stateOf, progressFor, dueFor, inSeason } from './lib/dates.js'
 import { maybeRemindOverdue } from './lib/notifications.js'
 import { syncSchedule } from './lib/push.js'
 import { pull as syncPull, push as syncPush } from './lib/sync.js'
@@ -66,6 +66,8 @@ export default function App() {
       .filter(c => !activeCat || c.categoryId === activeCat)
       .filter(c => !query || c.name.toLowerCase().includes(query.toLowerCase()))
       .map(c => ({ chore: c, lastDone: lastDoneMap[c.id], st: stateOf(c, lastDoneMap[c.id], now), p: progressFor(c, lastDoneMap[c.id], now) }))
+      // Off-season chores are hidden, except when searching so they can still be found and edited.
+      .filter(d => d.st !== STATE.DORMANT || !!query)
       .sort((a, b) => (ORDER[a.st] - ORDER[b.st]) || ((b.p ?? -1) - (a.p ?? -1)) || a.chore.name.localeCompare(b.chore.name))
   }, [state.chores, activePerson, activeCat, query, lastDoneMap, now])
 
@@ -81,7 +83,8 @@ export default function App() {
   // sync compact due-schedule to push backend when background push is on
   useEffect(() => {
     if (!state.settings.pushEnabled) return
-    const items = state.chores.filter(c => !c.archived)
+    // Off-season chores are left out so they never trigger a push.
+    const items = state.chores.filter(c => !c.archived && inSeason(c, Date.now()))
       .map(c => ({ id: c.id, name: c.name, dueAt: dueFor(c, lastDoneMap[c.id]) }))
       .filter(x => x.dueAt)
     const t = setTimeout(() => syncSchedule(items), 800)
